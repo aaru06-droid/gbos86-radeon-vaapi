@@ -96,6 +96,10 @@ jobs:
           #include <sys/system_properties.h>
           #include <string.h>
 
+          #ifndef PROPERTY_KEY_MAX
+          #define PROPERTY_KEY_MAX PROP_NAME_MAX
+          #endif
+
           #ifndef PROPERTY_VALUE_MAX
           #define PROPERTY_VALUE_MAX PROP_VALUE_MAX
           #endif
@@ -123,6 +127,14 @@ jobs:
 
           #ifndef LOG_TAG
           #define LOG_TAG "MESA"
+          #endif
+
+          #ifndef LOG_PRI
+          #define LOG_PRI(prio, tag, ...) __android_log_print(prio, tag, __VA_ARGS__)
+          #endif
+
+          #ifndef LOG_PRI_VA
+          #define LOG_PRI_VA(prio, tag, fmt, ap) __android_log_vprint(prio, tag, fmt, ap)
           #endif
 
           #ifndef ALOGV
