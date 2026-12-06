@@ -81,17 +81,9 @@ jobs:
             --cross-file "$WORK/android-x86_64.ini" \
             --prefix="$PREFIX" \
             --default-library=static \
+            --auto-features=disabled \
             -Damdgpu=enabled \
-            -Dintel=disabled \
-            -Dradeon=disabled \
-            -Dnouveau=disabled \
-            -Dvmwgfx=disabled \
-            -Dfreedreno=disabled \
-            -Dvc4=disabled \
-            -Detnaviv=disabled \
-            -Dtests=false \
-            -Dman-pages=disabled \
-            -Dvalgrind=disabled
+            -Dtests=false
           ninja -C "$WORK/drm-build" install
 
           # ====================================================================
