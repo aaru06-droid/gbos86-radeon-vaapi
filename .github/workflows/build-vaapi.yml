@@ -176,7 +176,8 @@ jobs:
           Libs: -lz
           PC
 
-          # Shared Meson cross-file for Android x86_64 (-llog required for Mesa Android logging)
+          # Shared Meson cross-file for Android x86_64
+          # -static-libstdc++ avoids requiring NDK's libc++_shared.so on Android system/vendor partitions
           cat << EOF > "$WORK/android-x86_64.ini"
           [binaries]
           c = '$CC'
@@ -188,8 +189,8 @@ jobs:
           [built-in options]
           c_args = ['-I$PREFIX/include', '-fPIC']
           cpp_args = ['-I$PREFIX/include', '-fPIC']
-          c_link_args = ['-L$PREFIX/lib', '-llog']
-          cpp_link_args = ['-L$PREFIX/lib', '-llog']
+          c_link_args = ['-L$PREFIX/lib', '-static-libstdc++', '-llog']
+          cpp_link_args = ['-L$PREFIX/lib', '-static-libstdc++', '-llog']
 
           [host_machine]
           system = 'android'
@@ -442,13 +443,18 @@ jobs:
           ninja -C "$WORK/mesa-build" install
 
           # ====================================================================
-          # 6. Package and verify __vaDriverInit_1_22 symbol
+          # 6. Package and verify __vaDriverInit_1_22 symbol & NEEDED libs
           # ====================================================================
           mkdir -p "$PWD/out"
           cp -L "$PREFIX/lib/dri/radeonsi_drv_video.so" "$PWD/out/radeonsi_drv_video.so"
           "$STRIP" --strip-unneeded "$PWD/out/radeonsi_drv_video.so"
           file "$PWD/out/radeonsi_drv_video.so"
           "$TOOLCHAIN/bin/llvm-readelf" -d "$PWD/out/radeonsi_drv_video.so"
+
+          if "$TOOLCHAIN/bin/llvm-readelf" -d "$PWD/out/radeonsi_drv_video.so" | grep -q "libc++_shared.so"; then
+            echo "ERROR: libc++_shared.so is still in NEEDED!"
+            exit 1
+          fi
 
           echo "=== Checking exported VA driver init symbols ==="
           "$NM" -D --defined-only "$PWD/out/radeonsi_drv_video.so" | grep -E "__vaDriverInit_|vaDriverInit" || strings "$PWD/out/radeonsi_drv_video.so" | grep -E "^__vaDriverInit_"
