@@ -1,0 +1,84 @@
+name: Build Radeon VA-API (Android x86_64)
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y meson ninja-build cmake python3-mako pkg-config git
+
+      - name: Cross-compile radeonsi_drv_video.so
+        run: |
+          set -euo pipefail
+          NDK="${ANDROID_NDK_LATEST_HOME:-$(ls -d /usr/local/lib/android/sdk/ndk/* | sort -V | tail -n 1)}"
+          API=35
+          WORK="$PWD/work"
+          PREFIX="$WORK/sysroot"
+          mkdir -p "$WORK" "$PREFIX/lib/pkgconfig"
+
+          cat << CROSS > "$WORK/android-x86_64.txt"
+          [binaries]
+          c = '$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android${API}-clang'
+          cpp = '$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android${API}-clang++'
+          ar = '$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar'
+          strip = '$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip'
+          pkg-config = '/usr/bin/pkg-config'
+
+          [properties]
+          needs_exe_wrapper = true
+          pkg_config_libdir = '$PREFIX/lib/pkgconfig'
+
+          [host_machine]
+          system = 'android'
+          cpu_family = 'x86_64'
+          cpu = 'x86_64'
+          endian = 'little'
+          CROSS
+
+          git clone --depth=1 --branch libdrm-2.4.124 https://gitlab.freedesktop.org/mesa/drm.git "$WORK/drm"
+          meson setup "$WORK/drm/build" "$WORK/drm" \
+            --cross-file "$WORK/android-x86_64.txt" \
+            --prefix="$PREFIX" \
+            --default-library=static \
+            -Damdgpu=enabled -Dintel=disabled -Dradeon=disabled -Dnouveau=disabled \
+            -Dvmwgfx=disabled -Dfreedreno=disabled -Dvc4=disabled -Detnaviv=disabled \
+            -Dcairo-tests=disabled -Dman-pages=disabled -Dvalgrind=disabled -Dtests=false
+          ninja -C "$WORK/drm/build" install
+
+          git clone --depth=1 --branch 2.22.0 https://github.com/intel/libva.git "$WORK/libva"
+          meson setup "$WORK/libva/build" "$WORK/libva" \
+            --cross-file "$WORK/android-x86_64.txt" \
+            --prefix="$PREFIX" \
+            -Dwith_x11=no -Dwith_wayland=no -Dwith_win32=no -Denable_docs=false
+          ninja -C "$WORK/libva/build" install
+
+          git clone --filter=blob:none https://gitlab.freedesktop.org/mesa/mesa.git "$WORK/mesa"
+          git -C "$WORK/mesa" checkout b888682cba
+          meson setup "$WORK/mesa/build" "$WORK/mesa" \
+            --cross-file "$WORK/android-x86_64.txt" \
+            -Dplatforms=android \
+            -Dandroid-stub=true \
+            -Dgallium-drivers=radeonsi \
+            -Dvulkan-drivers=[] \
+            -Dgallium-va=enabled \
+            -Dva-libs-path=/vendor/lib64 \
+            -Dllvm=disabled \
+            -Dandroid-libbacktrace=disabled \
+            -Dshared-glapi=disabled \
+            -Dgles1=disabled -Dgles2=disabled -Dglx=disabled -Degl=disabled \
+            -Dbuildtype=release
+          ninja -C "$WORK/mesa/build" src/gallium/targets/va/libgallium_drv_video.so
+          cp "$WORK/mesa/build/src/gallium/targets/va/libgallium_drv_video.so" "$PWD/radeonsi_drv_video.so"
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$PWD/radeonsi_drv_video.so"
+          nm -D "$PWD/radeonsi_drv_video.so" | grep vaDriverInit
+          readelf -d "$PWD/radeonsi_drv_video.so" | grep NEEDED
+
+      - name: Upload radeonsi_drv_video.so
+        uses: actions/upload-artifact@v4
+        with:
+          name: radeonsi_drv_video
+          path: radeonsi_drv_video.so
