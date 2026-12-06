@@ -47,9 +47,9 @@ jobs:
             --cross-file "$WORK/android-x86_64.txt" \
             --prefix="$PREFIX" \
             --default-library=static \
-            -Damdgpu=enabled -Dintel=disabled -Dradeon=disabled -Dnouveau=disabled \
-            -Dvmwgfx=disabled -Dfreedreno=disabled -Dvc4=disabled -Detnaviv=disabled \
-            -Dcairo-tests=disabled -Dman-pages=disabled -Dvalgrind=disabled -Dtests=false
+            --auto-features=disabled \
+            -Damdgpu=enabled \
+            -Dtests=false
           ninja -C "$WORK/drm/build" install
 
           # 2. Install libva 1.22.0 headers and pkg-config file only
