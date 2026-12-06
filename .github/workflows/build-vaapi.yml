@@ -161,12 +161,19 @@ jobs:
 
           cat << 'EOF' > "$WORK/stub-inc/argp.h"
           #pragma once
+          #include <stdio.h>
+          #include <errno.h>
           typedef int error_t;
+          #define OPTION_ARG_OPTIONAL 0x2
+          #define ARGP_HELP_SEE 0x10
+          #define ARGP_ERR_UNKNOWN E2BIG
+          extern char *program_invocation_short_name;
           struct argp_option { const char *name; int key; const char *arg; int flags; const char *doc; int group; };
           struct argp_state { int argc; char **argv; int next; unsigned flags; unsigned arg_num; int quoted; void *input; void **child_inputs; void *hook; char *name; void *err_stream; void *out_stream; void *pstate; };
           struct argp { const struct argp_option *options; void *parser; const char *args_doc; const char *doc; const void *children; void *help_filter; const char *argp_domain; };
           extern void (*argp_program_version_hook)(void *, struct argp_state *);
           error_t argp_parse(const struct argp *a, int b, char **c, unsigned d, int *e, void *f);
+          void argp_help(const struct argp *argp, FILE *stream, unsigned flags, char *name);
           EOF
 
           cat << 'EOF' > "$WORK/stub-inc/obstack.h"
@@ -176,8 +183,10 @@ jobs:
           EOF
 
           cat << 'EOF' > "$WORK/stub-lib/stubs.c"
+          char *program_invocation_short_name = (char *)"eu";
           void (*argp_program_version_hook)(void *, void *) = 0;
           int argp_parse(void *a, int b, char **c, unsigned d, int *e, void *f) { return 0; }
+          void argp_help(const void *argp, void *stream, unsigned flags, char *name) {}
           void _obstack_free(void *h, void *obj) {}
           EOF
           "$CC" -O2 -fPIC -c "$WORK/stub-lib/stubs.c" -o "$WORK/stub-lib/stubs.o"
@@ -241,23 +250,4 @@ jobs:
             -Degl=disabled \
             -Dglx=disabled \
             -Dgbm=disabled \
-            -Dzstd=disabled \
-            -Dlibunwind=disabled \
-            -Dlmsensors=disabled \
-            -Dvalgrind=disabled
-          ninja -C "$WORK/mesa-build" install
-
-          # ====================================================================
-          # 6. Collect artifact & verify dynamic library dependencies
-          # ====================================================================
-          cp "$PREFIX/lib/dri/radeonsi_drv_video.so" "$PWD/radeonsi_drv_video.so"
-          "$STRIP" --strip-unneeded "$PWD/radeonsi_drv_video.so"
-
-          echo "=== DT_NEEDED entries ==="
-          "$TOOLCHAIN/bin/llvm-readelf" -d "$PWD/radeonsi_drv_video.so" | grep NEEDED
-
-      - name: Upload radeonsi_drv_video.so artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: radeonsi_drv_video-android-x86_64
-          path: radeonsi_drv_video.so
+            -Dz
