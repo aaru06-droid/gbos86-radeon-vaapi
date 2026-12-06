@@ -108,7 +108,12 @@ jobs:
           # ====================================================================
           # 2. Build libva 1.22.0 (pinned to match system libva 1.22.0)
           # ====================================================================
-          git clone --depth 1 --branch 1.22.0 https://github.com/intel/libva.git "$WORK/libva"
+          rm -rf "$WORK/libva" "$WORK/libva-build"
+          git clone --depth 1 --branch 1.22.0 https://github.com/intel/libva.git "$WORK/libva" || {
+            git clone --no-checkout https://github.com/intel/libva.git "$WORK/libva"
+            git -C "$WORK/libva" fetch --depth 1 origin tag 1.22.0
+            git -C "$WORK/libva" checkout 1.22.0
+          }
           meson setup "$WORK/libva-build" "$WORK/libva" \
             --cross-file "$WORK/android-x86_64.ini" \
             --prefix="$PREFIX" \
