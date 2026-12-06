@@ -106,14 +106,20 @@ jobs:
             "$PREFIX/lib/libdrm_amdgpu.a"
 
           # ====================================================================
-          # 2. Build libva 1.22.0 (pinned to match system libva 1.22.0)
+          # 2. Build libva 1.22.x via dynamic tag lookup (matches system libva 1.22.0)
           # ====================================================================
           rm -rf "$WORK/libva" "$WORK/libva-build"
-          git clone --depth 1 --branch 1.22.0 https://github.com/intel/libva.git "$WORK/libva" || {
-            git clone --no-checkout https://github.com/intel/libva.git "$WORK/libva"
-            git -C "$WORK/libva" fetch --depth 1 origin tag 1.22.0
-            git -C "$WORK/libva" checkout 1.22.0
-          }
+          VA_TAG=$(git ls-remote --tags https://github.com/intel/libva.git \
+            | grep -E "refs/tags/v?1\.22(\.[0-9]+)?(\^\{\})?$" \
+            | tail -n 1 \
+            | sed -E 's/.*refs\/tags\/([^\^]+).*/\1/')
+          echo "Matched libva tag: '${VA_TAG}'"
+          if [ -z "$VA_TAG" ]; then
+            echo "ERROR: Could not find any 1.22 tag in intel/libva. Listing available tags:"
+            git ls-remote --tags https://github.com/intel/libva.git | tail -n 20
+            exit 1
+          fi
+          git clone --depth 1 --branch "$VA_TAG" https://github.com/intel/libva.git "$WORK/libva"
           meson setup "$WORK/libva-build" "$WORK/libva" \
             --cross-file "$WORK/android-x86_64.ini" \
             --prefix="$PREFIX" \
