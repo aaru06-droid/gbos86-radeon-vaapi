@@ -90,6 +90,31 @@ jobs:
           }
           EOF
 
+          # Minimal AOSP cutils/properties.h wrapper using Bionic __system_property_get
+          cat << 'EOF' > "$PREFIX/include/cutils/properties.h"
+          #pragma once
+          #include <sys/system_properties.h>
+          #include <string.h>
+
+          #ifndef PROPERTY_VALUE_MAX
+          #define PROPERTY_VALUE_MAX PROP_VALUE_MAX
+          #endif
+
+          static inline int property_get(const char *key, char *value, const char *default_value) {
+            int len = __system_property_get(key, value);
+            if (len <= 0 && default_value) {
+              size_t dlen = strlen(default_value);
+              if (dlen >= (size_t)PROPERTY_VALUE_MAX) {
+                dlen = (size_t)PROPERTY_VALUE_MAX - 1;
+              }
+              memcpy(value, default_value, dlen);
+              value[dlen] = '\0';
+              return (int)dlen;
+            }
+            return len;
+          }
+          EOF
+
           # Forward AOSP <log/log.h> macros to NDK <android/log.h>
           cat << 'EOF' > "$PREFIX/include/log/log.h"
           #pragma once
