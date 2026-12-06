@@ -87,7 +87,7 @@ jobs:
           ninja -C "$WORK/drm-build" install
 
           # ====================================================================
-          # 2. Build libva (headers & static library for VA-API compilation)
+          # 2. Build libva (headers & libraries for VA-API compilation)
           # ====================================================================
           git clone --depth 1 https://github.com/intel/libva.git "$WORK/libva"
           meson setup "$WORK/libva-build" "$WORK/libva" \
@@ -106,7 +106,7 @@ jobs:
           curl -fL "https://sourceware.org/elfutils/ftp/${ELFUTILS_VER}/elfutils-${ELFUTILS_VER}.tar.bz2" -o "$WORK/elfutils.tar.bz2"
           tar -xf "$WORK/elfutils.tar.bz2" -C "$WORK"
 
-          mkdir -p "$WORK/stub-inc"
+          mkdir -p "$WORK/stub-inc" "$WORK/stub-lib"
           cat << 'EOF' > "$WORK/stub-inc/error.h"
           #pragma once
           #include <stdio.h>
@@ -120,13 +120,19 @@ jobs:
           struct argp_option { const char *name; int key; const char *arg; int flags; const char *doc; int group; };
           struct argp_state { int argc; char **argv; int next; unsigned flags; unsigned arg_num; int quoted; void *input; void **child_inputs; void *hook; char *name; void *err_stream; void *out_stream; void *pstate; };
           struct argp { const struct argp_option *options; void *parser; const char *args_doc; const char *doc; const void *children; void *help_filter; const char *argp_domain; };
-          static inline error_t argp_parse(const struct argp *a, int b, char **c, unsigned d, int *e, void *f) { return 0; }
+          error_t argp_parse(const struct argp *a, int b, char **c, unsigned d, int *e, void *f);
           EOF
 
           cat << 'EOF' > "$WORK/stub-inc/obstack.h"
           #pragma once
           struct obstack { int dummy; };
           EOF
+
+          cat << 'EOF' > "$WORK/stub-lib/argp_stub.c"
+          int argp_parse(void *a, int b, char **c, unsigned d, int *e, void *f) { return 0; }
+          EOF
+          "$CC" -O2 -fPIC -c "$WORK/stub-lib/argp_stub.c" -o "$WORK/stub-lib/argp_stub.o"
+          "$AR" rcs "$WORK/stub-lib/libargp.a" "$WORK/stub-lib/argp_stub.o"
 
           mkdir -p "$WORK/elfutils-build"
           (
@@ -144,7 +150,8 @@ jobs:
               AR="$AR" \
               RANLIB="$RANLIB" \
               CPPFLAGS="-I$WORK/stub-inc" \
-              CFLAGS="-O2 -fPIC"
+              CFLAGS="-O2 -fPIC" \
+              LDFLAGS="-L$WORK/stub-lib"
             make -C lib -j"$(nproc)"
             make -C libelf -j"$(nproc)" libelf.a
           )
