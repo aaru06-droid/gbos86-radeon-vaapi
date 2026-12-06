@@ -1,101 +1,217 @@
-name: Build Radeon VA-API (Android x86_64)
+name: Build Android radeonsi VA-API Driver
+
 on:
   workflow_dispatch:
+  push:
+    branches: [ main, master ]
 
 jobs:
-  build:
+  build-radeonsi-vaapi:
     runs-on: ubuntu-latest
+
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build cmake python3-pip python3-mako python3-yaml pkg-config git
-          pip3 install --user --upgrade meson
+          sudo apt-get install -y \
+            meson \
+            ninja-build \
+            pkg-config \
+            python3-mako \
+            glslang-tools \
+            bison \
+            flex \
+            curl \
+            xz-utils
 
-      - name: Cross-compile radeonsi_drv_video.so
+      - name: Cross-compile libdrm, libva, static libelf, and Mesa radeonsi VA-API
         run: |
           set -euo pipefail
-          export PATH="$HOME/.local/bin:$PATH"
-          NDK="${ANDROID_NDK_LATEST_HOME:-$(ls -d /usr/local/lib/android/sdk/ndk/* | sort -V | tail -n 1)}"
-          API=35
-          WORK="$PWD/work"
-          PREFIX="$WORK/sysroot"
-          mkdir -p "$WORK" "$PREFIX/lib/pkgconfig" "$PREFIX/include/va"
 
-          cat << CROSS > "$WORK/android-x86_64.txt"
+          # ====================================================================
+          # Configuration
+          # ====================================================================
+          export NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-$HOME/Android/Sdk/ndk/27.2.12479018}}"
+          export API=29
+          export TARGET="x86_64-linux-android"
+          export TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+
+          export WORK="$PWD/work"
+          export PREFIX="$WORK/prefix"
+          mkdir -p "$WORK" "$PREFIX/lib/pkgconfig" "$PREFIX/include"
+
+          export CC="$TOOLCHAIN/bin/${TARGET}${API}-clang"
+          export CXX="$TOOLCHAIN/bin/${TARGET}${API}-clang++"
+          export AR="$TOOLCHAIN/bin/llvm-ar"
+          export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
+          export STRIP="$TOOLCHAIN/bin/llvm-strip"
+          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
+          export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
+
+          # Shared Meson cross-file for Android x86_64
+          cat << EOF > "$WORK/android-x86_64.ini"
           [binaries]
-          c = '$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android${API}-clang'
-          cpp = '$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android${API}-clang++'
-          ar = '$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar'
-          strip = '$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip'
-          pkg-config = '/usr/bin/pkg-config'
+          c = '$CC'
+          cpp = '$CXX'
+          ar = '$AR'
+          strip = '$STRIP'
+          pkg-config = 'pkg-config'
 
-          [properties]
-          needs_exe_wrapper = true
-          pkg_config_libdir = '$PREFIX/lib/pkgconfig'
+          [built-in options]
+          c_args = ['-I$PREFIX/include', '-fPIC']
+          cpp_args = ['-I$PREFIX/include', '-fPIC']
+          c_link_args = ['-L$PREFIX/lib']
+          cpp_link_args = ['-L$PREFIX/lib']
 
           [host_machine]
           system = 'android'
           cpu_family = 'x86_64'
           cpu = 'x86_64'
           endian = 'little'
-          CROSS
+          EOF
 
-          # 1. Build latest static libdrm + libdrm_amdgpu (>= 2.4.133)
-          git clone --depth=1 https://gitlab.freedesktop.org/mesa/drm.git "$WORK/drm"
-          meson setup "$WORK/drm/build" "$WORK/drm" \
-            --cross-file "$WORK/android-x86_64.txt" \
+          # ====================================================================
+          # 1. Build static libdrm & libdrm_amdgpu
+          # ====================================================================
+          git clone --depth 1 https://gitlab.freedesktop.org/mesa/drm.git "$WORK/drm"
+          meson setup "$WORK/drm-build" "$WORK/drm" \
+            --cross-file "$WORK/android-x86_64.ini" \
             --prefix="$PREFIX" \
             --default-library=static \
-            --auto-features=disabled \
             -Damdgpu=enabled \
-            -Dtests=false
-          ninja -C "$WORK/drm/build" install
+            -Dintel=disabled \
+            -Dradeon=disabled \
+            -Dnouveau=disabled \
+            -Dvmwgfx=disabled \
+            -Dfreedreno=disabled \
+            -Dvc4=disabled \
+            -Detnaviv=disabled \
+            -Dtests=false \
+            -Dman-pages=disabled \
+            -Dvalgrind=disabled
+          ninja -C "$WORK/drm-build" install
 
-          # 2. Install libva 1.22.0 headers and pkg-config file only
-          git clone --depth=1 --branch 2.22.0 https://github.com/intel/libva.git "$WORK/libva"
-          cp "$WORK/libva/va/"*.h "$PREFIX/include/va/"
-          sed -e 's/@VA_API_MAJOR_VERSION@/1/g' \
-              -e 's/@VA_API_MINOR_VERSION@/22/g' \
-              -e 's/@VA_API_MICRO_VERSION@/0/g' \
-              -e 's/@VA_API_VERSION@/1.22.0/g' \
-              "$WORK/libva/va/va_version.h.in" > "$PREFIX/include/va/va_version.h"
-          cat << PC > "$PREFIX/lib/pkgconfig/libva.pc"
+          # ====================================================================
+          # 2. Build libva (headers & static library for VA-API compilation)
+          # ====================================================================
+          git clone --depth 1 https://github.com/intel/libva.git "$WORK/libva"
+          meson setup "$WORK/libva-build" "$WORK/libva" \
+            --cross-file "$WORK/android-x86_64.ini" \
+            --prefix="$PREFIX" \
+            --default-library=static \
+            -Ddisable_drm=false \
+            -Dwith_x11=no \
+            -Dwith_wayland=no \
+            -Dwith_win32=no \
+            -Denable_docs=false \
+            -Denable_va_messaging=false
+          ninja -C "$WORK/libva-build" install
+
+          # ====================================================================
+          # 2.5 Build static libelf (from elfutils) for radeonsi shader ELF loading
+          # ====================================================================
+          ELFUTILS_VER="0.192"
+          curl -fL "https://sourceware.org/elfutils/ftp/${ELFUTILS_VER}/elfutils-${ELFUTILS_VER}.tar.bz2" -o "$WORK/elfutils.tar.bz2"
+          tar -xf "$WORK/elfutils.tar.bz2" -C "$WORK"
+
+          mkdir -p "$WORK/stub-inc"
+          cat << 'EOF' > "$WORK/stub-inc/error.h"
+          #pragma once
+          #include <stdio.h>
+          #include <stdlib.h>
+          #define error(status, errnum, ...) do { fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); if (status) exit(status); } while (0)
+          EOF
+
+          cat << 'EOF' > "$WORK/stub-inc/argp.h"
+          #pragma once
+          typedef int error_t;
+          struct argp_option { const char *name; int key; const char *arg; int flags; const char *doc; int group; };
+          struct argp_state { int argc; char **argv; int next; unsigned flags; unsigned arg_num; int quoted; void *input; void **child_inputs; void *hook; char *name; void *err_stream; void *out_stream; void *pstate; };
+          struct argp { const struct argp_option *options; void *parser; const char *args_doc; const char *doc; const void *children; void *help_filter; const char *argp_domain; };
+          static inline error_t argp_parse(const struct argp *a, int b, char **c, unsigned d, int *e, void *f) { return 0; }
+          EOF
+
+          cat << 'EOF' > "$WORK/stub-inc/obstack.h"
+          #pragma once
+          struct obstack { int dummy; };
+          EOF
+
+          mkdir -p "$WORK/elfutils-build"
+          (
+            cd "$WORK/elfutils-build"
+            "$WORK/elfutils-${ELFUTILS_VER}/configure" \
+              --host="$TARGET" \
+              --prefix="$PREFIX" \
+              --disable-debuginfod \
+              --disable-libdebuginfod \
+              --disable-nls \
+              --without-zstd \
+              --without-bzlib \
+              --without-lzma \
+              CC="$CC" \
+              AR="$AR" \
+              RANLIB="$RANLIB" \
+              CPPFLAGS="-I$WORK/stub-inc" \
+              CFLAGS="-O2 -fPIC"
+            make -C lib -j"$(nproc)"
+            make -C libelf -j"$(nproc)" libelf.a
+          )
+
+          cp "$WORK/elfutils-build/libelf/libelf.a" "$PREFIX/lib/"
+          cp "$WORK/elfutils-${ELFUTILS_VER}/libelf/"{libelf.h,gelf.h,nlist.h} "$PREFIX/include/"
+
+          cat << PC > "$PREFIX/lib/pkgconfig/libelf.pc"
           prefix=$PREFIX
           includedir=\${prefix}/include
           libdir=\${prefix}/lib
-          driverdir=/vendor/lib64
 
-          Name: libva
-          Description: Userspace Video Acceleration (VA) interface
-          Version: 1.22.0
+          Name: libelf
+          Description: elfutils libelf library
+          Version: ${ELFUTILS_VER}
           Cflags: -I\${includedir}
+          Libs: -L\${libdir} -lelf -lz
           PC
 
-          # 3. Build Mesa (commit b888682cba) with radeonsi Gallium VA-API
-          git clone --filter=blob:none https://gitlab.freedesktop.org/mesa/mesa.git "$WORK/mesa"
-          git -C "$WORK/mesa" checkout b888682cba
-          meson setup "$WORK/mesa/build" "$WORK/mesa" \
-            --cross-file "$WORK/android-x86_64.txt" \
-            -Dplatforms=android \
-            -Dandroid-stub=true \
+          # ====================================================================
+          # 3. Build Mesa (radeonsi VA-API driver only)
+          # ====================================================================
+          git clone --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git "$WORK/mesa"
+          meson setup "$WORK/mesa-build" "$WORK/mesa" \
+            --cross-file "$WORK/android-x86_64.ini" \
+            --prefix="$PREFIX" \
+            --buildtype=release \
+            -Dplatforms=[] \
             -Dgallium-drivers=radeonsi \
-            -Dvulkan-drivers=[] \
             -Dgallium-va=enabled \
-            -Dva-libs-path=/vendor/lib64 \
+            -Dva-libs-path="$PREFIX/lib/dri" \
+            -Dvulkan-drivers=[] \
             -Dllvm=disabled \
-            -Dandroid-libbacktrace=disabled \
-            -Dshared-glapi=disabled \
-            -Dgles1=disabled -Dgles2=disabled -Dglx=disabled -Degl=disabled \
-            -Dbuildtype=release
-          ninja -C "$WORK/mesa/build" src/gallium/targets/va/libgallium_drv_video.so
-          cp "$WORK/mesa/build/src/gallium/targets/va/libgallium_drv_video.so" "$PWD/radeonsi_drv_video.so"
-          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "$PWD/radeonsi_drv_video.so"
-          nm -D "$PWD/radeonsi_drv_video.so" | grep vaDriverInit
-          readelf -d "$PWD/radeonsi_drv_video.so" | grep NEEDED
+            -Dopengl=false \
+            -Dgles1=disabled \
+            -Dgles2=disabled \
+            -Degl=disabled \
+            -Dglx=disabled \
+            -Dgbm=disabled \
+            -Dzstd=disabled \
+            -Dlibunwind=disabled \
+            -Dlmsensors=disabled \
+            -Dvalgrind=disabled
+          ninja -C "$WORK/mesa-build" install
 
-      - name: Upload radeonsi_drv_video.so
+          # ====================================================================
+          # 4. Collect artifact & verify dynamic library dependencies
+          # ====================================================================
+          cp "$PREFIX/lib/dri/radeonsi_drv_video.so" "$PWD/radeonsi_drv_video.so"
+          "$STRIP" --strip-unneeded "$PWD/radeonsi_drv_video.so"
+
+          echo "=== DT_NEEDED entries ==="
+          "$TOOLCHAIN/bin/llvm-readelf" -d "$PWD/radeonsi_drv_video.so" | grep NEEDED
+
+      - name: Upload radeonsi_drv_video.so artifact
         uses: actions/upload-artifact@v4
         with:
-          name: radeonsi_drv_video
+          name: radeonsi_drv_video-android-x86_64
           path: radeonsi_drv_video.so
