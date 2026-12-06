@@ -84,7 +84,7 @@ jobs:
           EOF
 
           # ====================================================================
-          # 1. Build static libdrm & libdrm_amdgpu
+          # 1. Build static libdrm, libdrm_radeon & libdrm_amdgpu
           # ====================================================================
           git clone --depth 1 https://gitlab.freedesktop.org/mesa/drm.git "$WORK/drm"
           meson setup "$WORK/drm-build" "$WORK/drm" \
@@ -92,6 +92,7 @@ jobs:
             --prefix="$PREFIX" \
             --default-library=static \
             --auto-features=disabled \
+            -Dradeon=enabled \
             -Damdgpu=enabled \
             -Dtests=false
           ninja -C "$WORK/drm-build" install
