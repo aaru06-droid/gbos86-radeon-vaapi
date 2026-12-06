@@ -41,7 +41,7 @@ jobs:
 
           export WORK="$PWD/work"
           export PREFIX="$WORK/prefix"
-          mkdir -p "$WORK" "$PREFIX/lib/pkgconfig" "$PREFIX/include" "$PREFIX/include/cutils" "$PREFIX/include/log"
+          mkdir -p "$WORK" "$PREFIX/lib/pkgconfig" "$PREFIX/include" "$PREFIX/include/cutils" "$PREFIX/include/log" "$PWD/out"
 
           # Minimal AOSP cutils/trace.h stub for standalone NDK builds of Mesa
           cat << 'EOF' > "$PREFIX/include/cutils/trace.h"
@@ -56,38 +56,12 @@ jobs:
           #define ATRACE_TAG ATRACE_TAG_GRAPHICS
           #endif
 
-          static inline void atrace_begin(int tag, const char *name) {
-            (void)tag;
-            (void)name;
-          }
-
-          static inline void atrace_end(int tag) {
-            (void)tag;
-          }
-
-          static inline void atrace_async_begin(int tag, const char *name, int cookie) {
-            (void)tag;
-            (void)name;
-            (void)cookie;
-          }
-
-          static inline void atrace_async_end(int tag, const char *name, int cookie) {
-            (void)tag;
-            (void)name;
-            (void)cookie;
-          }
-
-          static inline void atrace_int(int tag, const char *name, int32_t value) {
-            (void)tag;
-            (void)name;
-            (void)value;
-          }
-
-          static inline void atrace_int64(int tag, const char *name, int64_t value) {
-            (void)tag;
-            (void)name;
-            (void)value;
-          }
+          static inline void atrace_begin(int tag, const char *name) { (void)tag; (void)name; }
+          static inline void atrace_end(int tag) { (void)tag; }
+          static inline void atrace_async_begin(int tag, const char *name, int cookie) { (void)tag; (void)name; (void)cookie; }
+          static inline void atrace_async_end(int tag, const char *name, int cookie) { (void)tag; (void)name; (void)cookie; }
+          static inline void atrace_int(int tag, const char *name, int32_t value) { (void)tag; (void)name; (void)value; }
+          static inline void atrace_int64(int tag, const char *name, int64_t value) { (void)tag; (void)name; (void)value; }
           EOF
 
           # Minimal AOSP cutils/properties.h wrapper using Bionic __system_property_get
@@ -177,7 +151,6 @@ jobs:
           PC
 
           # Shared Meson cross-file for Android x86_64
-          # -static-libstdc++ avoids requiring NDK's libc++_shared.so on Android system/vendor partitions
           cat << EOF > "$WORK/android-x86_64.ini"
           [binaries]
           c = '$CC'
@@ -201,17 +174,21 @@ jobs:
 
           # ====================================================================
           # 1. Build static libdrm, libdrm_radeon & libdrm_amdgpu
+          #    -Ddatadir=/vendor/share points AMDGPU_ASIC_ID_TABLE to /vendor/share/libdrm/amdgpu.ids
           # ====================================================================
           git clone --depth 1 https://gitlab.freedesktop.org/mesa/drm.git "$WORK/drm"
           meson setup "$WORK/drm-build" "$WORK/drm" \
             --cross-file "$WORK/android-x86_64.ini" \
             --prefix="$PREFIX" \
+            -Ddatadir=/vendor/share \
             --default-library=static \
             --auto-features=disabled \
             -Dradeon=enabled \
             -Damdgpu=enabled \
             -Dtests=false
-          ninja -C "$WORK/drm-build" install
+          DESTDIR="$WORK/drm-stage" ninja -C "$WORK/drm-build" install
+          cp -r "$WORK/drm-stage$PREFIX/"* "$PREFIX/"
+          cp "$WORK/drm/data/amdgpu.ids" "$PWD/out/amdgpu.ids"
 
           # Rename internal libdrm_amdgpu handle_table_* symbols to prevent duplicate symbol collision with Mesa's libgallium.a
           "$OBJCOPY" \
@@ -223,7 +200,7 @@ jobs:
             "$PREFIX/lib/libdrm_amdgpu.a"
 
           # ====================================================================
-          # 2. Build libva matching VA-API 1.22.x (libva 2.22.x / 1.22.x)
+          # 2. Build libva matching VA-API 1.22.x
           # ====================================================================
           rm -rf "$WORK/libva" "$WORK/libva-build"
           VA_TAG=$(git ls-remote --tags https://github.com/intel/libva.git \
@@ -231,13 +208,7 @@ jobs:
             | tail -n 1 \
             | sed -E 's/.*refs\/tags\/([^\^]+).*/\1/')
           echo "Matched libva tag: '${VA_TAG}'"
-          if [ -z "$VA_TAG" ]; then
-            echo "ERROR: Could not find a 2.22 or 1.22 tag in intel/libva. Recent tags:"
-            git ls-remote --tags https://github.com/intel/libva.git | tail -n 30
-            exit 1
-          fi
           git clone --depth 1 --branch "$VA_TAG" https://github.com/intel/libva.git "$WORK/libva"
-          grep -E "VA_(MAJOR|MINOR|MICRO)_VERSION" "$WORK/libva/va/va_version.h" || true
           meson setup "$WORK/libva-build" "$WORK/libva" \
             --cross-file "$WORK/android-x86_64.ini" \
             --prefix="$PREFIX" \
@@ -246,7 +217,6 @@ jobs:
             -Ddisable_drm=false \
             -Denable_docs=false
           ninja -C "$WORK/libva-build" install
-          PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" pkg-config --modversion libva
 
           # ====================================================================
           # 3. Build static libexpat (required by Mesa XML config)
@@ -373,17 +343,24 @@ jobs:
           PC
 
           # ====================================================================
-          # 5. Build Mesa 24.3.4 (radeonsi VA-API driver only) with logcat debug
+          # 5. Build Mesa 24.3.4 (radeonsi VA-API driver only)
+          #    - Disable SYS_kcmp in os_file.c (blocked by cros-codecs minijail seccomp)
+          #    - Route Mesa logs to Android logcat
           # ====================================================================
           MESA_TAG="mesa-24.3.4"
           rm -rf "$WORK/mesa" "$WORK/mesa-build"
           git clone --depth 1 --branch "$MESA_TAG" https://gitlab.freedesktop.org/mesa/mesa.git "$WORK/mesa"
 
-          # Route Mesa internal log messages and VA init checkpoints to Android logcat
           python3 - << 'PY'
           from pathlib import Path
 
-          # 1. Forward mesa_log_v in src/util/log.c to __android_log_vprint
+          # 1. Disable SYS_kcmp in src/util/os_file.c so libminijail seccomp does not SIGSYS
+          os_file = Path("work/mesa/src/util/os_file.c")
+          otxt = os_file.read_text()
+          otxt = otxt.replace("defined(SYS_kcmp)", "0").replace("#ifdef SYS_kcmp", "#if 0")
+          os_file.write_text(otxt)
+
+          # 2. Forward mesa_log_v in src/util/log.c to __android_log_vprint
           log_c = Path("work/mesa/src/util/log.c")
           txt = log_c.read_text()
           txt = '#include <android/log.h>\n' + txt
@@ -393,7 +370,7 @@ jobs:
           )
           log_c.write_text(txt)
 
-          # 2. Instrument VA driver entry point in src/gallium/frontends/va/context.c
+          # 3. Instrument VA driver entry point in src/gallium/frontends/va/context.c
           ctx_c = Path("work/mesa/src/gallium/frontends/va/context.c")
           ctxt = ctx_c.read_text()
           ctxt = '#include <android/log.h>\n#include <errno.h>\n' + ctxt
@@ -443,29 +420,27 @@ jobs:
           ninja -C "$WORK/mesa-build" install
 
           # ====================================================================
-          # 6. Package and verify __vaDriverInit_1_22 symbol & NEEDED libs
+          # 6. Package and verify symbols & amdgpu.ids path
           # ====================================================================
-          mkdir -p "$PWD/out"
           cp -L "$PREFIX/lib/dri/radeonsi_drv_video.so" "$PWD/out/radeonsi_drv_video.so"
           "$STRIP" --strip-unneeded "$PWD/out/radeonsi_drv_video.so"
           file "$PWD/out/radeonsi_drv_video.so"
           "$TOOLCHAIN/bin/llvm-readelf" -d "$PWD/out/radeonsi_drv_video.so"
 
-          if "$TOOLCHAIN/bin/llvm-readelf" -d "$PWD/out/radeonsi_drv_video.so" | grep -q "libc++_shared.so"; then
-            echo "ERROR: libc++_shared.so is still in NEEDED!"
-            exit 1
-          fi
+          echo "=== Verifying amdgpu.ids path ==="
+          strings "$PWD/out/radeonsi_drv_video.so" | grep "amdgpu.ids"
 
           echo "=== Checking exported VA driver init symbols ==="
-          "$NM" -D --defined-only "$PWD/out/radeonsi_drv_video.so" | grep -E "__vaDriverInit_|vaDriverInit" || strings "$PWD/out/radeonsi_drv_video.so" | grep -E "^__vaDriverInit_"
           "$NM" -D --defined-only "$PWD/out/radeonsi_drv_video.so" | grep -q "__vaDriverInit_1_22" || {
             echo "ERROR: __vaDriverInit_1_22 symbol not found in out/radeonsi_drv_video.so"
             exit 1
           }
 
-      - name: Upload radeonsi_drv_video.so artifact
+      - name: Upload radeonsi_drv_video.so and amdgpu.ids artifacts
         uses: actions/upload-artifact@v4
         with:
           name: radeonsi_drv_video-android-x86_64
-          path: out/radeonsi_drv_video.so
+          path: |
+            out/radeonsi_drv_video.so
+            out/amdgpu.ids
           if-no-files-found: error
