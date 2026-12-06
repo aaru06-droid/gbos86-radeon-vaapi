@@ -48,6 +48,7 @@ jobs:
           export AR="$TOOLCHAIN/bin/llvm-ar"
           export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
           export STRIP="$TOOLCHAIN/bin/llvm-strip"
+          export OBJCOPY="$TOOLCHAIN/bin/llvm-objcopy"
           export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
           export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
 
@@ -93,6 +94,15 @@ jobs:
             -Damdgpu=enabled \
             -Dtests=false
           ninja -C "$WORK/drm-build" install
+
+          # Rename internal libdrm_amdgpu handle_table_* symbols to prevent duplicate symbol collision with Mesa's libgallium.a
+          "$OBJCOPY" \
+            --redefine-sym handle_table_init=drm_amdgpu_handle_table_init \
+            --redefine-sym handle_table_fini=drm_amdgpu_handle_table_fini \
+            --redefine-sym handle_table_insert=drm_amdgpu_handle_table_insert \
+            --redefine-sym handle_table_remove=drm_amdgpu_handle_table_remove \
+            --redefine-sym handle_table_lookup=drm_amdgpu_handle_table_lookup \
+            "$PREFIX/lib/libdrm_amdgpu.a"
 
           # ====================================================================
           # 2. Build libva (headers & libraries for VA-API compilation)
@@ -241,6 +251,7 @@ jobs:
             -Dplatforms=[] \
             -Dgallium-drivers=radeonsi \
             -Dgallium-va=enabled \
+            -Dvideo-codecs=all \
             -Dva-libs-path="$PREFIX/lib/dri" \
             -Dvulkan-drivers=[] \
             -Dllvm=disabled \
