@@ -94,12 +94,9 @@ jobs:
             --cross-file "$WORK/android-x86_64.ini" \
             --prefix="$PREFIX" \
             --default-library=static \
+            --auto-features=disabled \
             -Ddisable_drm=false \
-            -Dwith_x11=no \
-            -Dwith_wayland=no \
-            -Dwith_win32=no \
-            -Denable_docs=false \
-            -Denable_va_messaging=false
+            -Denable_docs=false
           ninja -C "$WORK/libva-build" install
 
           # ====================================================================
