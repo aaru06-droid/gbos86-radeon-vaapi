@@ -398,7 +398,7 @@ jobs:
           ctxt = '#include <android/log.h>\n#include <errno.h>\n' + ctxt
           ctxt = ctxt.replace(
               'VA_DRIVER_INIT_FUNC(VADriverContextP ctx)\n{',
-              'VA_DRIVER_INIT_FUNC(VADriverContextP ctx)\n{\n   __android_log_print(ANDROID_LOG_ERROR, "MESA-VA", "VA_DRIVER_INIT_FUNC enter display_type=0x%x drm_state=%p", ctx ? ctx->display_type : 0, ctx ? ctx->drm_state : NULL);'
+              'VA_DRIVER_INIT_FUNC(VADriverContextP ctx)\n{\n   __android_log_print(ANDROID_LOG_ERROR, "MESA-VA", "VA_DRIVER_INIT_FUNC enter display_type=0x%lx drm_state=%p", (unsigned long)(ctx ? ctx->display_type : 0), (void *)(ctx ? ctx->drm_state : NULL));'
           )
           ctxt = ctxt.replace(
               'return VA_STATUS_ERROR_ALLOCATION_FAILED;',
