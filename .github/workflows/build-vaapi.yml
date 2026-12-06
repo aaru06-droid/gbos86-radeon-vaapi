@@ -48,8 +48,12 @@ jobs:
           #pragma once
           #include <stdint.h>
 
+          #ifndef ATRACE_TAG_GRAPHICS
+          #define ATRACE_TAG_GRAPHICS (1 << 1)
+          #endif
+
           #ifndef ATRACE_TAG
-          #define ATRACE_TAG 0
+          #define ATRACE_TAG ATRACE_TAG_GRAPHICS
           #endif
 
           static inline void atrace_begin(int tag, const char *name) {
