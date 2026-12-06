@@ -9,16 +9,18 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y meson ninja-build cmake python3-mako pkg-config git
+          sudo apt-get install -y ninja-build cmake python3-pip python3-mako python3-yaml pkg-config git
+          pip3 install --user --upgrade meson
 
       - name: Cross-compile radeonsi_drv_video.so
         run: |
           set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
           NDK="${ANDROID_NDK_LATEST_HOME:-$(ls -d /usr/local/lib/android/sdk/ndk/* | sort -V | tail -n 1)}"
           API=35
           WORK="$PWD/work"
           PREFIX="$WORK/sysroot"
-          mkdir -p "$WORK" "$PREFIX/lib/pkgconfig"
+          mkdir -p "$WORK" "$PREFIX/lib/pkgconfig" "$PREFIX/include/va"
 
           cat << CROSS > "$WORK/android-x86_64.txt"
           [binaries]
@@ -39,7 +41,8 @@ jobs:
           endian = 'little'
           CROSS
 
-          git clone --depth=1 --branch libdrm-2.4.124 https://gitlab.freedesktop.org/mesa/drm.git "$WORK/drm"
+          # 1. Build latest static libdrm + libdrm_amdgpu (>= 2.4.133)
+          git clone --depth=1 https://gitlab.freedesktop.org/mesa/drm.git "$WORK/drm"
           meson setup "$WORK/drm/build" "$WORK/drm" \
             --cross-file "$WORK/android-x86_64.txt" \
             --prefix="$PREFIX" \
@@ -49,13 +52,27 @@ jobs:
             -Dcairo-tests=disabled -Dman-pages=disabled -Dvalgrind=disabled -Dtests=false
           ninja -C "$WORK/drm/build" install
 
+          # 2. Install libva 1.22.0 headers and pkg-config file only
           git clone --depth=1 --branch 2.22.0 https://github.com/intel/libva.git "$WORK/libva"
-          meson setup "$WORK/libva/build" "$WORK/libva" \
-            --cross-file "$WORK/android-x86_64.txt" \
-            --prefix="$PREFIX" \
-            -Dwith_x11=no -Dwith_wayland=no -Dwith_win32=no -Denable_docs=false
-          ninja -C "$WORK/libva/build" install
+          cp "$WORK/libva/va/"*.h "$PREFIX/include/va/"
+          sed -e 's/@VA_API_MAJOR_VERSION@/1/g' \
+              -e 's/@VA_API_MINOR_VERSION@/22/g' \
+              -e 's/@VA_API_MICRO_VERSION@/0/g' \
+              -e 's/@VA_API_VERSION@/1.22.0/g' \
+              "$WORK/libva/va/va_version.h.in" > "$PREFIX/include/va/va_version.h"
+          cat << PC > "$PREFIX/lib/pkgconfig/libva.pc"
+          prefix=$PREFIX
+          includedir=\${prefix}/include
+          libdir=\${prefix}/lib
+          driverdir=/vendor/lib64
 
+          Name: libva
+          Description: Userspace Video Acceleration (VA) interface
+          Version: 1.22.0
+          Cflags: -I\${includedir}
+          PC
+
+          # 3. Build Mesa (commit b888682cba) with radeonsi Gallium VA-API
           git clone --filter=blob:none https://gitlab.freedesktop.org/mesa/mesa.git "$WORK/mesa"
           git -C "$WORK/mesa" checkout b888682cba
           meson setup "$WORK/mesa/build" "$WORK/mesa" \
