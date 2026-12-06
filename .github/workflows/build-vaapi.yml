@@ -41,7 +41,50 @@ jobs:
 
           export WORK="$PWD/work"
           export PREFIX="$WORK/prefix"
-          mkdir -p "$WORK" "$PREFIX/lib/pkgconfig" "$PREFIX/include"
+          mkdir -p "$WORK" "$PREFIX/lib/pkgconfig" "$PREFIX/include" "$PREFIX/include/cutils"
+
+          # Minimal AOSP cutils/trace.h stub for standalone NDK builds of Mesa
+          cat << 'EOF' > "$PREFIX/include/cutils/trace.h"
+          #pragma once
+          #include <stdint.h>
+
+          #ifndef ATRACE_TAG
+          #define ATRACE_TAG 0
+          #endif
+
+          static inline void atrace_begin(int tag, const char *name) {
+            (void)tag;
+            (void)name;
+          }
+
+          static inline void atrace_end(int tag) {
+            (void)tag;
+          }
+
+          static inline void atrace_async_begin(int tag, const char *name, int cookie) {
+            (void)tag;
+            (void)name;
+            (void)cookie;
+          }
+
+          static inline void atrace_async_end(int tag, const char *name, int cookie) {
+            (void)tag;
+            (void)name;
+            (void)cookie;
+          }
+
+          static inline void atrace_int(int tag, const char *name, int32_t value) {
+            (void)tag;
+            (void)name;
+            (void)value;
+          }
+
+          static inline void atrace_int64(int tag, const char *name, int64_t value) {
+            (void)tag;
+            (void)name;
+            (void)value;
+          }
+          EOF
 
           export CC="$TOOLCHAIN/bin/${TARGET}${API}-clang"
           export CXX="$TOOLCHAIN/bin/${TARGET}${API}-clang++"
