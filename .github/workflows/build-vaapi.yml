@@ -372,11 +372,49 @@ jobs:
           PC
 
           # ====================================================================
-          # 5. Build Mesa 24.3.4 (radeonsi VA-API driver only)
+          # 5. Build Mesa 24.3.4 (radeonsi VA-API driver only) with logcat debug
           # ====================================================================
           MESA_TAG="mesa-24.3.4"
           rm -rf "$WORK/mesa" "$WORK/mesa-build"
           git clone --depth 1 --branch "$MESA_TAG" https://gitlab.freedesktop.org/mesa/mesa.git "$WORK/mesa"
+
+          # Route Mesa internal log messages and VA init checkpoints to Android logcat
+          python3 - << 'PY'
+          from pathlib import Path
+
+          # 1. Forward mesa_log_v in src/util/log.c to __android_log_vprint
+          log_c = Path("work/mesa/src/util/log.c")
+          txt = log_c.read_text()
+          txt = '#include <android/log.h>\n' + txt
+          txt = txt.replace(
+              'mesa_log_v(enum mesa_log_level level, const char *tag, const char *format,\n           va_list va)\n{',
+              'mesa_log_v(enum mesa_log_level level, const char *tag, const char *format,\n           va_list va)\n{\n   {\n      va_list va_copy_android;\n      va_copy(va_copy_android, va);\n      __android_log_vprint(ANDROID_LOG_ERROR, tag ? tag : "MESA", format, va_copy_android);\n      va_end(va_copy_android);\n   }'
+          )
+          log_c.write_text(txt)
+
+          # 2. Instrument VA driver entry point in src/gallium/frontends/va/context.c
+          ctx_c = Path("work/mesa/src/gallium/frontends/va/context.c")
+          ctxt = ctx_c.read_text()
+          ctxt = '#include <android/log.h>\n#include <errno.h>\n' + ctxt
+          ctxt = ctxt.replace(
+              'VA_DRIVER_INIT_FUNC(VADriverContextP ctx)\n{',
+              'VA_DRIVER_INIT_FUNC(VADriverContextP ctx)\n{\n   __android_log_print(ANDROID_LOG_ERROR, "MESA-VA", "VA_DRIVER_INIT_FUNC enter display_type=0x%x drm_state=%p", ctx ? ctx->display_type : 0, ctx ? ctx->drm_state : NULL);'
+          )
+          ctxt = ctxt.replace(
+              'return VA_STATUS_ERROR_ALLOCATION_FAILED;',
+              '{ __android_log_print(ANDROID_LOG_ERROR, "MESA-VA", "VA_DRIVER_INIT_FUNC fail ALLOCATION_FAILED line=%d errno=%d", __LINE__, errno); return VA_STATUS_ERROR_ALLOCATION_FAILED; }'
+          )
+          ctxt = ctxt.replace(
+              'return VA_STATUS_ERROR_INVALID_DISPLAY;',
+              '{ __android_log_print(ANDROID_LOG_ERROR, "MESA-VA", "VA_DRIVER_INIT_FUNC fail INVALID_DISPLAY line=%d errno=%d", __LINE__, errno); return VA_STATUS_ERROR_INVALID_DISPLAY; }'
+          )
+          ctxt = ctxt.replace(
+              'return VA_STATUS_ERROR_OPERATION_FAILED;',
+              '{ __android_log_print(ANDROID_LOG_ERROR, "MESA-VA", "VA_DRIVER_INIT_FUNC fail OPERATION_FAILED line=%d errno=%d", __LINE__, errno); return VA_STATUS_ERROR_OPERATION_FAILED; }'
+          )
+          ctx_c.write_text(ctxt)
+          PY
+
           meson setup "$WORK/mesa-build" "$WORK/mesa" \
             --cross-file "$WORK/android-x86_64.ini" \
             --prefix="$PREFIX" \
