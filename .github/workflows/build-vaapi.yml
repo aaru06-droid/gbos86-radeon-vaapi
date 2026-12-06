@@ -49,6 +49,7 @@ jobs:
           export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
           export STRIP="$TOOLCHAIN/bin/llvm-strip"
           export OBJCOPY="$TOOLCHAIN/bin/llvm-objcopy"
+          export NM="$TOOLCHAIN/bin/llvm-nm"
           export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
           export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
 
@@ -105,9 +106,9 @@ jobs:
             "$PREFIX/lib/libdrm_amdgpu.a"
 
           # ====================================================================
-          # 2. Build libva (headers & libraries for VA-API compilation)
+          # 2. Build libva 1.22.0 (pinned to match system libva 1.22.0)
           # ====================================================================
-          git clone --depth 1 https://github.com/intel/libva.git "$WORK/libva"
+          git clone --depth 1 --branch 1.22.0 https://github.com/intel/libva.git "$WORK/libva"
           meson setup "$WORK/libva-build" "$WORK/libva" \
             --cross-file "$WORK/android-x86_64.ini" \
             --prefix="$PREFIX" \
@@ -116,6 +117,7 @@ jobs:
             -Ddisable_drm=false \
             -Denable_docs=false
           ninja -C "$WORK/libva-build" install
+          PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig" pkg-config --modversion libva
 
           # ====================================================================
           # 3. Build static libexpat (required by Mesa XML config)
@@ -272,13 +274,20 @@ jobs:
           ninja -C "$WORK/mesa-build" install
 
           # ====================================================================
-          # 6. Package and verify output driver
+          # 6. Package and verify __vaDriverInit_1_22 symbol
           # ====================================================================
           mkdir -p "$PWD/out"
           cp -L "$PREFIX/lib/dri/radeonsi_drv_video.so" "$PWD/out/radeonsi_drv_video.so"
           "$STRIP" --strip-unneeded "$PWD/out/radeonsi_drv_video.so"
           file "$PWD/out/radeonsi_drv_video.so"
           "$TOOLCHAIN/bin/llvm-readelf" -d "$PWD/out/radeonsi_drv_video.so"
+
+          echo "=== Checking exported VA driver init symbols ==="
+          "$NM" -D --defined-only "$PWD/out/radeonsi_drv_video.so" | grep -E "__vaDriverInit_|vaDriverInit" || strings "$PWD/out/radeonsi_drv_video.so" | grep -E "^__vaDriverInit_"
+          "$NM" -D --defined-only "$PWD/out/radeonsi_drv_video.so" | grep -q "__vaDriverInit_1_22" || {
+            echo "ERROR: __vaDriverInit_1_22 symbol not found in out/radeonsi_drv_video.so"
+            exit 1
+          }
 
       - name: Upload radeonsi_drv_video.so artifact
         uses: actions/upload-artifact@v4
