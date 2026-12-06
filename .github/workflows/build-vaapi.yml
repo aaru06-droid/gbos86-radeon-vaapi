@@ -256,9 +256,11 @@ jobs:
           PC
 
           # ====================================================================
-          # 5. Build Mesa (radeonsi VA-API driver only)
+          # 5. Build Mesa 24.3.4 (radeonsi VA-API driver only)
           # ====================================================================
-          git clone --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git "$WORK/mesa"
+          MESA_TAG="mesa-24.3.4"
+          rm -rf "$WORK/mesa" "$WORK/mesa-build"
+          git clone --depth 1 --branch "$MESA_TAG" https://gitlab.freedesktop.org/mesa/mesa.git "$WORK/mesa"
           meson setup "$WORK/mesa-build" "$WORK/mesa" \
             --cross-file "$WORK/android-x86_64.ini" \
             --prefix="$PREFIX" \
