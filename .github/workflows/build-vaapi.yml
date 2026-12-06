@@ -250,4 +250,27 @@ jobs:
             -Degl=disabled \
             -Dglx=disabled \
             -Dgbm=disabled \
-            -Dz
+            -Dzstd=disabled \
+            -Dzlib=enabled \
+            -Dvalgrind=disabled \
+            -Dlibunwind=disabled \
+            -Dlmsensors=disabled \
+            -Dxmlconfig=enabled
+
+          ninja -C "$WORK/mesa-build" install
+
+          # ====================================================================
+          # 6. Package and verify output driver
+          # ====================================================================
+          mkdir -p "$PWD/out"
+          cp -L "$PREFIX/lib/dri/radeonsi_drv_video.so" "$PWD/out/radeonsi_drv_video.so"
+          "$STRIP" --strip-unneeded "$PWD/out/radeonsi_drv_video.so"
+          file "$PWD/out/radeonsi_drv_video.so"
+          "$TOOLCHAIN/bin/llvm-readelf" -d "$PWD/out/radeonsi_drv_video.so"
+
+      - name: Upload radeonsi_drv_video.so artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: radeonsi_drv_video-android-x86_64
+          path: out/radeonsi_drv_video.so
+          if-no-files-found: error
