@@ -27,7 +27,7 @@ jobs:
             curl \
             xz-utils
 
-      - name: Cross-compile libdrm, libva, static libelf, and Mesa radeonsi VA-API
+      - name: Cross-compile dependencies and Mesa radeonsi VA-API
         run: |
           set -euo pipefail
 
@@ -51,7 +51,15 @@ jobs:
           export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
           export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
 
-          # Shared Meson cross-file for Android x86_64
+          # Expose NDK built-in zlib to pkg-config for Mesa
+          cat << PC > "$PREFIX/lib/pkgconfig/zlib.pc"
+          Name: zlib
+          Description: zlib compression library
+          Version: 1.3.1
+          Libs: -lz
+          PC
+
+          # Shared Meson cross-file for Android x86_64 (-llog required for Mesa Android logging)
           cat << EOF > "$WORK/android-x86_64.ini"
           [binaries]
           c = '$CC'
@@ -63,8 +71,8 @@ jobs:
           [built-in options]
           c_args = ['-I$PREFIX/include', '-fPIC']
           cpp_args = ['-I$PREFIX/include', '-fPIC']
-          c_link_args = ['-L$PREFIX/lib']
-          cpp_link_args = ['-L$PREFIX/lib']
+          c_link_args = ['-L$PREFIX/lib', '-llog']
+          cpp_link_args = ['-L$PREFIX/lib', '-llog']
 
           [host_machine]
           system = 'android'
@@ -100,7 +108,31 @@ jobs:
           ninja -C "$WORK/libva-build" install
 
           # ====================================================================
-          # 2.5 Build static libelf (from elfutils) for radeonsi shader ELF loading
+          # 3. Build static libexpat (required by Mesa XML config)
+          # ====================================================================
+          EXPAT_VER="2.6.4"
+          curl -fL "https://github.com/libexpat/libexpat/releases/download/R_2_6_4/expat-${EXPAT_VER}.tar.xz" -o "$WORK/expat.tar.xz"
+          tar -xf "$WORK/expat.tar.xz" -C "$WORK"
+          mkdir -p "$WORK/expat-build"
+          (
+            cd "$WORK/expat-build"
+            "$WORK/expat-${EXPAT_VER}/configure" \
+              --host="$TARGET" \
+              --prefix="$PREFIX" \
+              --enable-static \
+              --disable-shared \
+              --without-docbook \
+              --without-examples \
+              --without-tests \
+              CC="$CC" \
+              AR="$AR" \
+              RANLIB="$RANLIB" \
+              CFLAGS="-O2 -fPIC"
+            make -j"$(nproc)" install
+          )
+
+          # ====================================================================
+          # 4. Build static libelf (from elfutils) for radeonsi shader ELF loading
           # ====================================================================
           ELFUTILS_VER="0.192"
           curl -fL "https://sourceware.org/elfutils/ftp/${ELFUTILS_VER}/elfutils-${ELFUTILS_VER}.tar.bz2" -o "$WORK/elfutils.tar.bz2"
@@ -112,6 +144,19 @@ jobs:
           #include <stdio.h>
           #include <stdlib.h>
           #define error(status, errnum, ...) do { fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); if (status) exit(status); } while (0)
+          EOF
+
+          cat << 'EOF' > "$WORK/stub-inc/libintl.h"
+          #pragma once
+          #define gettext(msgid) ((char *)(msgid))
+          #define dgettext(domainname, msgid) ((char *)(msgid))
+          #define dcgettext(domainname, msgid, category) ((char *)(msgid))
+          #define ngettext(msgid1, msgid2, n) ((char *)((n) == 1 ? (msgid1) : (msgid2)))
+          #define dngettext(domainname, msgid1, msgid2, n) ((char *)((n) == 1 ? (msgid1) : (msgid2)))
+          #define dcngettext(domainname, msgid1, msgid2, n, category) ((char *)((n) == 1 ? (msgid1) : (msgid2)))
+          #define textdomain(domainname) ((char *)(domainname))
+          #define bindtextdomain(domainname, dirname) ((char *)(dirname))
+          #define bind_textdomain_codeset(domainname, codeset) ((char *)(codeset))
           EOF
 
           cat << 'EOF' > "$WORK/stub-inc/argp.h"
@@ -177,7 +222,7 @@ jobs:
           PC
 
           # ====================================================================
-          # 3. Build Mesa (radeonsi VA-API driver only)
+          # 5. Build Mesa (radeonsi VA-API driver only)
           # ====================================================================
           git clone --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git "$WORK/mesa"
           meson setup "$WORK/mesa-build" "$WORK/mesa" \
@@ -203,7 +248,7 @@ jobs:
           ninja -C "$WORK/mesa-build" install
 
           # ====================================================================
-          # 4. Collect artifact & verify dynamic library dependencies
+          # 6. Collect artifact & verify dynamic library dependencies
           # ====================================================================
           cp "$PREFIX/lib/dri/radeonsi_drv_video.so" "$PWD/radeonsi_drv_video.so"
           "$STRIP" --strip-unneeded "$PWD/radeonsi_drv_video.so"
